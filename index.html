@@ -147,20 +147,24 @@ function judge(L,now){
   return{state:holding?(still?'still':'holding'):'person',mid,sw};
 }
 
-// ---------- cut the real piece out of the camera picture, then keep it on the body ----------
-let piece=null,lm2=null;
+// ---------- cut the real piece out of the camera picture, then fit it to the body ----------
+let piece=null,lm2=null,ref=null,refT=0;
 const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+const Q=4,rc=mk(8,8),rcx=rc.getContext('2d',{willReadFrequently:true});
+// remember how the person looks with nothing held, so a held piece shows up as the part that changed
+function grabRef(j,now){const W=video.videoWidth,H=video.videoHeight,w=W/Q|0,h=H/Q|0;if(rc.width!==w){rc.width=w;rc.height=h}
+  rcx.setTransform(-1,0,0,1,w,0);rcx.drawImage(video,0,0,w,h);rcx.setTransform(1,0,0,1,0,0);
+  ref={d:rcx.getImageData(0,0,w,h).data,w,h,M:j.mid,sw:j.sw,t:now};refT=now}
 function sampleCloth(L){
-  const W=video.videoWidth,H=video.videoHeight;
+  const W=video.videoWidth,H=video.videoHeight,now=performance.now();
   [cap,...looks].forEach(c=>{if(c.width!==W){c.width=W;c.height=H}});
   capx.setTransform(-1,0,0,1,W,0);capx.drawImage(video,0,0,W,H);capx.setTransform(1,0,0,1,0,0);
   let Lm=L.map(p=>({x:1-p.x,y:p.y,visibility:p.visibility})),body=null,bw=0,bh=0;
   if(lm2){try{const r2=lm2.detect(cap);if(r2.landmarks&&r2.landmarks[0])Lm=r2.landmarks[0];
     const mm=r2.segmentationMasks&&r2.segmentationMasks[0];if(mm){body=mm.getAsFloat32Array().slice();bw=mm.width;bh=mm.height;mm.close()}}catch(e){body=null}}
   const F=frame(Lm,W,H),{M,u,v,sw,T}=F;
-  const q=4,w=W/q|0,h=H/q|0,sc=mk(w,h),sx=sc.getContext('2d',{willReadFrequently:true});
-  sx.drawImage(cap,0,0,w,h);const img=sx.getImageData(0,0,w,h),d=img.data;
-  // colours of the piece, read from a patch at mid-chest
+  const q=Q,w=W/q|0,h=H/q|0,sc=mk(w,h),sx=sc.getContext('2d',{willReadFrequently:true});
+  sx.drawImage(cap,0,0,w,h);const d=sx.getImageData(0,0,w,h).data;
   const c=F.P(0,.55),cx=c.x/q|0,cy=c.y/q|0,r=Math.max(3,sw*.16/q|0),bins=new Map();let n=0;
   for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){if(x<0||y<0||x>=w||y>=h)continue;const i=(y*w+x)*4,k=(d[i]>>4)<<8|(d[i+1]>>4)<<4|d[i+2]>>4;
     const e=bins.get(k)||[0,0,0,0];e[0]+=d[i];e[1]+=d[i+1];e[2]+=d[i+2];e[3]++;bins.set(k,e);n++}
@@ -172,23 +176,29 @@ function sampleCloth(L){
   let allow=null,strict=null;
   if(body){const b0=new Uint8Array(w*h);for(let y=0;y<h;y++)for(let x=0;x<w;x++)b0[y*w+x]=body[Math.min(bh-1,y*bh/h|0)*bw+Math.min(bw-1,x*bw/w|0)]>.5?1:0;
     strict=b0;allow=pass(b0,true,Math.max(2,Math.round(sw*.3/q)))}
-  const match=new Uint8Array(w*h);
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const dx=x*q-M.x,dy=y*q-M.y,a=(dx*u.x+dy*u.y)/sw,bb=(dx*v.x+dy*v.y)/T;
-    if(Math.abs(a)>1.3||bb<-.22||bb>2.7||(allow&&!allow[y*w+x])||(strict&&bb<.08&&!strict[y*w+x]))continue;const i=(y*w+x)*4;
-    for(const p of pal){if(Math.abs(d[i]-p[0])+Math.abs(d[i+1]-p[1])+Math.abs(d[i+2]-p[2])<45){match[y*w+x]=1;break}}}
-  // keep only the part connected to the chest patch
-  const comp=new Uint8Array(w*h),st=[];
-  for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){const k=y*w+x;if(x>=0&&y>=0&&x<w&&y<h&&match[k]&&!comp[k]){comp[k]=1;st.push(k)}}
-  while(st.length){const k=st.pop(),x=k%w,y=k/w|0;
-    for(const[nx,ny]of[[x+1,y],[x-1,y],[x,y+1],[x,y-1],[x+2,y],[x-2,y],[x,y+2],[x,y-2]]){if(nx<0||ny<0||nx>=w||ny>=h)continue;const j=ny*w+nx;if(match[j]&&!comp[j]){comp[j]=1;st.push(j)}}}
-  // close the gaps left by hands, hanger and print
-  const R=Math.max(2,Math.round(sw*.1/q));
-  const closed=pass(pass(comp,true,R),false,R);
-  let top=-1,bot=0,cnt=0,mx=0;const rows=new Uint16Array(h);
-  for(let y=0;y<h;y++){let row=0;for(let x=0;x<w;x++){if(comp[y*w+x])closed[y*w+x]=1;if(closed[y*w+x])row++}rows[y]=row;if(row>mx)mx=row;cnt+=row}
+  const hr=(sw*.2)**2;
+  const build=useRef=>{let m=new Uint8Array(w*h);const k=useRef?sw/ref.sw:1;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const dx=x*q-M.x,dy=y*q-M.y,a=(dx*u.x+dy*u.y)/sw,bb=(dx*v.x+dy*v.y)/T,i=(y*w+x)*4;
+      if(bb<-.22||bb>2.7)continue;
+      if(useRef){if(Math.abs(a)>1.7)continue;const rx=(dx/k+ref.M.x)/q|0,ry=(dy/k+ref.M.y)/q|0;if(rx<0||ry<0||rx>=ref.w||ry>=ref.h)continue;const j=(ry*ref.w+rx)*4;
+        if(Math.abs(d[i]-ref.d[j])+Math.abs(d[i+1]-ref.d[j+1])+Math.abs(d[i+2]-ref.d[j+2])>70)m[y*w+x]=1}
+      else{if(Math.abs(a)>1.3||(allow&&!allow[y*w+x])||(strict&&bb<.08&&!strict[y*w+x]))continue;
+        for(const p of pal){if(Math.abs(d[i]-p[0])+Math.abs(d[i+1]-p[1])+Math.abs(d[i+2]-p[2])<45){m[y*w+x]=1;break}}}
+      if(m[y*w+x]&&useRef)for(const hp of F.hands)if((hp.x-x*q)**2+(hp.y-y*q)**2<hr){m[y*w+x]=0;break}}
+    if(useRef)m=pass(pass(m,false,1),true,1);
+    const comp=new Uint8Array(w*h),st=[];
+    for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){const kk=y*w+x;if(x>=0&&y>=0&&x<w&&y<h&&m[kk]&&!comp[kk]){comp[kk]=1;st.push(kk)}}
+    const seed=st.length;
+    while(st.length){const kk=st.pop(),x=kk%w,y=kk/w|0;
+      for(const[nx,ny]of[[x+1,y],[x-1,y],[x,y+1],[x,y-1],[x+2,y],[x-2,y],[x,y+2],[x,y-2]]){if(nx<0||ny<0||nx>=w||ny>=h)continue;const j=ny*w+nx;if(m[j]&&!comp[j]){comp[j]=1;st.push(j)}}}
+    return{comp,seed}};
+  const canRef=ref&&now-ref.t<45000&&sw/ref.sw>.7&&sw/ref.sw<1.45;
+  let g=canRef?build(true):null;if(!g||g.seed<r*r)g=build(false);
+  const comp=g.comp,R=Math.max(2,Math.round(sw*.1/q)),closed=pass(pass(comp,true,R),false,R);
+  let top=-1,bot=0,cnt=0,mx=0;const rows=new Uint16Array(h),lo=new Int16Array(h).fill(w),hi=new Int16Array(h).fill(-1);
+  for(let y=0;y<h;y++){let row=0;for(let x=0;x<w;x++){if(comp[y*w+x])closed[y*w+x]=1;if(closed[y*w+x]){row++;if(x<lo[y])lo[y]=x;if(x>hi[y])hi[y]=x}}rows[y]=row;if(row>mx)mx=row;cnt+=row}
   for(let y=0;y<h;y++)if(rows[y]>=Math.max(3,mx*.25)){if(top<0)top=y;bot=y}
-  if(top<0||cnt<(sw/q)*(sw/q)*.4)return false;
-  // fill the gaps with the nearest cloth colour in the same row
+  if(top<0||bot-top<4||cnt<(sw/q)*(sw/q)*.4)return false;
   const fill=sx.createImageData(w,h),fd=fill.data,cm=sx.createImageData(w,h),md=cm.data;
   for(let y=0;y<h;y++)for(let x=0;x<w;x++){const k=y*w+x;if(!closed[k])continue;let s=-1;
     if(comp[k]){s=k;md[k*4+3]=255}else for(let t=1;t<w;t++){if(x-t>=0&&comp[k-t]){s=k-t;break}if(x+t<w&&comp[k+t]){s=k+t;break}if(x-t<0&&x+t>=w)break}
@@ -197,9 +207,29 @@ function sampleCloth(L){
   const out=mk(W,H),og=out.getContext('2d');og.imageSmoothingQuality='high';og.drawImage(fc,0,0,W,H);
   const sharp=mk(W,H),hg=sharp.getContext('2d');hg.imageSmoothingQuality='high';hg.drawImage(mc,0,0,W,H);hg.globalCompositeOperation='source-in';hg.drawImage(cap,0,0);
   og.drawImage(sharp,0,0);
-  let sxm=0,sn=0;const lim=top+Math.max(2,(bot-top)*.25);for(let y=top;y<=lim;y++)for(let x=0;x<w;x++)if(closed[y*w+x]){sxm+=x;sn++}
-  piece={canvas:out,ax:sxm/sn*q,ay:top*q,sw0:sw,ang0:Math.atan2(u.y,u.x)};return true;
+  // body width of the piece, read from its middle rows; sleeves hang outside it
+  const med=a=>{a=[...a].sort((x,y)=>x-y);return a[a.length>>1]},len=bot-top,band=[];
+  for(let y=top+(len*.35|0);y<=top+(len*.75|0);y++)if(hi[y]>=0)band.push(y);
+  if(!band.length)return false;
+  const cx0=med(band.map(y=>(lo[y]+hi[y]+1)/2))*q,hwMed=Math.max(8,med(band.map(y=>(hi[y]-lo[y]+1)/2))*q);
+  const half=y=>hi[y]<0?0:Math.max(cx0-lo[y]*q,(hi[y]+1)*q-cx0);
+  let hwMax=hwMed;for(let y=top;y<=bot;y++)if((y-top)/len>=.6)hwMax=Math.max(hwMax,half(y));hwMax=Math.min(hwMax,hwMed*2.2);
+  const Lp=(len+1)*q,Wn=Math.ceil(2*hwMax),flat=mk(Wn,Lp),fg=flat.getContext('2d');
+  fg.beginPath();const lim=y=>(y-top)/len<.6?Math.min(half(y),hwMed*1.06):Math.min(half(y),hwMax);
+  for(let y=top;y<=bot;y++)fg.lineTo(Wn/2-lim(y),(y-top)*q);for(let y=bot;y>=top;y--)fg.lineTo(Wn/2+lim(y),(y-top+1)*q);fg.closePath();fg.clip();
+  fg.drawImage(out,Wn/2-cx0,-top*q);
+  // squeeze the sides the way cloth turns away around a body, and darken them
+  const tex=mk(Wn,Lp),tg=tex.getContext('2d'),f=x=>{const t=(x-Wn/2)/hwMed,s=Math.sign(t),a=Math.abs(t);return Wn/2+hwMed*s*(a<=1?.55*a+.45*Math.sin(a*Math.PI/2):1+.55*(a-1))};
+  const N=64;for(let i=0;i<N;i++){const x0=i*Wn/N,x1=(i+1)*Wn/N,a=f(x0),b2=f(x1);tg.drawImage(flat,x0,0,x1-x0,Lp,a,0,b2-a+.6,Lp)}
+  const gr=tg.createLinearGradient(Wn/2-hwMed,0,Wn/2+hwMed,0);[[0,.38],[.14,.14],[.34,0],[.5,0],[.66,0],[.86,.14],[1,.38]].forEach(([p,al])=>gr.addColorStop(p,`rgba(0,0,0,${al})`));
+  tg.globalCompositeOperation='source-atop';tg.fillStyle=gr;tg.fillRect(0,0,Wn,Lp);tg.globalCompositeOperation='source-over';
+  // sleeves: whatever hangs outside the body width in the upper half
+  const sl=[null,null],sh=Math.round(Lp*.55);let eL=0,eR=0;
+  for(let y=top;y<=top+(len*.55|0);y++){if(hi[y]<0)continue;eL=Math.max(eL,cx0-hwMed-lo[y]*q);eR=Math.max(eR,(hi[y]+1)*q-cx0-hwMed)}
+  [[eL,cx0-hwMed-eL],[eR,cx0+hwMed]].forEach(([e,x0],i)=>{if(e>hwMed*.25){e=Math.min(e,hwMed*1.6)|0;const p=mk(e+8,sh);p.getContext('2d').drawImage(out,i?-(x0-8):-(cx0-hwMed-e),-top*q);sl[i]={c:p,w:e+8}}});
+  piece={tex,Wn,Lp,hwMed,lenB:Lp/T,sw0:sw,sl};return true;
 }
+const prof=b=>{const k=[[-.3,.6],[0,.6],[.35,.53],[.7,.47],[1,.55],[9,.55]];for(let i=1;i<k.length;i++)if(b<=k[i][0]){const t=(b-k[i-1][0])/(k[i][0]-k[i-1][0]);return k[i-1][1]+t*(k[i][1]-k[i-1][1])}return .55};
 function dress(L){
   const W=video.videoWidth,H=video.videoHeight;
   [cap,...looks].forEach(c=>{if(c.width!==W){c.width=W;c.height=H}});
@@ -208,11 +238,19 @@ function dress(L){
   if(worn){out.drawImage(worn,0,0,W,H);return}
   out.drawImage(cap,0,0);
   if(!piece||!L)return;
-  const F=frame(L.map(p=>({x:1-p.x,y:p.y,visibility:p.visibility})),W,H),t=F.P(0,-.1),k=F.sw/piece.sw0;
-  out.save();out.translate(t.x,t.y);out.rotate(Math.atan2(F.u.y,F.u.x)-piece.ang0);out.scale(k,k);out.drawImage(piece.canvas,-piece.ax,-piece.ay);out.restore();
+  const F=frame(L.map(p=>({x:1-p.x,y:p.y,visibility:p.visibility})),W,H),{u,v,sw,T}=F,k=sw/piece.sw0;
+  // sleeves first, turned to follow each upper arm
+  piece.sl.forEach((s,i)=>{if(!s)return;const A=F.arms[i];let dx=A.e.x-A.s.x,dy=A.e.y-A.s.y;const dl=Math.hypot(dx,dy)||1;dx/=dl;dy/=dl;
+    const o=F.P(i?.46:-.46,-.1);out.setTransform(dy*k,-dx*k,dx*k,dy*k,o.x,o.y);out.drawImage(s.c,i?-8:-(s.w-8),0)});
+  // body of the piece in thin bands, each band as wide as the body is at that height
+  const n=36,shh=piece.Lp/n,bandPx=piece.lenB*T/n,sy=(bandPx+1.2)/shh;
+  for(let i=0;i<n;i++){const b=-.12+(i/n)*piece.lenB,C=F.P(0,b),sxk=prof(Math.min(b,1))*sw*1.07/piece.hwMed;
+    out.setTransform(u.x*sxk,u.y*sxk,v.x*sy,v.y*sy,C.x,C.y);out.drawImage(piece.tex,0,i*shh,piece.Wn,shh,-piece.Wn/2,0,piece.Wn,shh)}
+  out.setTransform(1,0,0,1,0,0);
 }
 function capture(L){const ok=sampleCloth(L);worn=null;
-  if(SERVER&&ok)cap.toBlob(async b=>{try{const r=await fetch(SERVER,{method:'POST',headers:{'Content-Type':'image/jpeg'},body:b});if(r.ok)worn=await createImageBitmap(await r.blob())}catch(e){}},'image/jpeg',.85);$('idle').style.opacity=0;looks[0].classList.add('on');shownAt=performance.now();return ok}
+  if(SERVER&&ok)cap.toBlob(async b=>{try{const r=await fetch(SERVER,{method:'POST',headers:{'Content-Type':'image/jpeg'},body:b});if(r.ok)worn=await createImageBitmap(await r.blob())}catch(e){}},'image/jpeg',.85);
+  $('idle').style.opacity=0;looks[0].classList.add('on');shownAt=performance.now();return ok}
 window.__capNow=()=>lastL&&capture(lastL);
 addEventListener('keydown',e=>{if(e.code==='Space'&&lastL){e.preventDefault();capColor=patchColor(lastL);capTime=performance.now();capture(lastL)}});
 
@@ -229,7 +267,8 @@ function loop(){
       const r=lm.detectForVideo(video,now),L=r.landmarks&&r.landmarks[0];
       if(L){lastSeen=now;lastL=L;
         lctx.fillStyle='#f2b705';[11,12,13,14,15,16,23,24].forEach(i=>{if((L[i].visibility??1)>.4){lctx.beginPath();lctx.arc((1-L[i].x)*W,L[i].y*H,Math.max(4,W/160),0,7);lctx.fill()}});
-        const j=judge(L,now);
+        const j=judge(L,now);if(j.state==='person'&&now-refT>250)grabRef(j,now);
+        
         if(j.state==='still'&&armed){armed=false;anchor=j.mid;capColor=patchColor(L);capTime=now;hint(capture(L)?'Got your piece. Put it down and look':'Could not read the piece, hold it flat',true)}
         else if(j.state==='still')hint('Looking good',true);
         else if(j.state==='holding')hint('Hold still a moment to pick up the piece');
