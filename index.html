@@ -6,298 +6,139 @@
 <title>Fitting Mirror</title>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
 <style>
-:root{--red:#e63b2e;--tag:#f2b705;--ink:#f3efea;--bg:#121110}
+:root{--red:#e63b2e;--ink:#f3efea;--bg:#121110}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
 .awning{position:fixed;top:0;left:0;right:0;height:14px;background:repeating-linear-gradient(90deg,var(--red) 0 40px,#fff 40px 80px);z-index:5}
 #stage{position:fixed;inset:14px 0 0 0;display:grid;place-items:center}
-#stage canvas{position:absolute;max-width:100%;max-height:100%;opacity:0;transition:opacity .25s}
-#stage canvas.on{opacity:1}
+#look{position:absolute;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .25s}
+#look.on{opacity:1}
 #idle{position:absolute;text-align:center;padding:24px;max-width:640px;transition:opacity .3s}
-#idle h1{font:800 clamp(34px,6vw,64px)/1.05 Archivo,sans-serif;margin:0 0 14px}
-#idle p{font-size:clamp(17px,2.2vw,24px);color:#bdb5ad;margin:0}
-#stage canvas{width:100%;height:100%;object-fit:cover}
-#inset{position:fixed;right:10px;top:24px;width:24vw;max-width:200px;border-radius:12px;overflow:hidden;border:2px solid rgba(255,255,255,.5);background:#000;z-index:6}
+#idle h1{font:800 clamp(34px,8vw,64px)/1.05 Archivo,sans-serif;margin:0 0 14px}
+#idle p{font-size:clamp(17px,4.4vw,24px);color:#bdb5ad;margin:0}
+#inset{position:fixed;right:10px;top:24px;width:22vw;max-width:180px;border-radius:12px;overflow:hidden;border:2px solid rgba(255,255,255,.5);background:#000;z-index:6}
 #inset canvas{display:block;width:100%}
-#hint{position:fixed;left:0;right:0;bottom:0;padding:16px 14px calc(16px + env(safe-area-inset-bottom));background:rgba(0,0,0,.6);font:600 clamp(17px,4.6vw,26px) Inter,sans-serif;text-align:center;z-index:6}
-#hint.go{background:var(--red)}
+#hint{position:fixed;left:0;right:0;bottom:0;padding:14px 14px calc(14px + env(safe-area-inset-bottom));background:rgba(0,0,0,.6);font:600 clamp(17px,4.6vw,26px) Inter,sans-serif;text-align:center;z-index:6}
 </style>
 </head>
 <body>
 <div class="awning"></div>
 <div id="stage">
-  <div id="idle"><h1>Hold it up, see it on</h1><p id="idleText">Pick any piece, hold it against you, and look in the mirror.</p></div>
-  <canvas id="lookA"></canvas><canvas id="lookB"></canvas>
+  <div id="idle"><h1>Hold it up, see it on</h1><p id="idleText">Step in front of the mirror.</p></div>
+  <canvas id="look"></canvas>
 </div>
 <div id="inset"><canvas id="live"></canvas></div>
 <div id="hint">Starting the camera…</div>
 <script type="module">
 {
 const $=id=>document.getElementById(id);
-let kind='tee';
-// ---------- body frame from landmarks ----------
-function frame(L,W,H){
-  const p=i=>({x:L[i].x*W,y:L[i].y*H,v:L[i].visibility??1});
-  let a=p(11),b=p(12),iA=[11,13,15,23,25],iB=[12,14,16,24,26];
-  if(a.x>b.x){[a,b]=[b,a];[iA,iB]=[iB,iA]}
-  const sw=Math.hypot(b.x-a.x,b.y-a.y),u={x:(b.x-a.x)/sw,y:(b.y-a.y)/sw},M={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
-  const h1=p(iA[3]),h2=p(iB[3]);let v,T;
-  if(h1.v>.5&&h2.v>.5&&h1.y<H*1.08&&h2.y<H*1.08){const Mh={x:(h1.x+h2.x)/2,y:(h1.y+h2.y)/2};T=Math.hypot(Mh.x-M.x,Mh.y-M.y);v={x:(Mh.x-M.x)/T,y:(Mh.y-M.y)/T}}
-  else{T=sw*1.45;v={x:-u.y,y:u.x}}
-  T=Math.min(Math.max(T,sw*1.05),sw*2.2);
-  const P=(x,y)=>({x:M.x+x*sw*u.x+y*T*v.x,y:M.y+x*sw*u.y+y*T*v.y});
-  const arm=(ids,side)=>{const s=p(ids[0]);let e=p(ids[1]),w=p(ids[2]);
-    const step={x:v.x*T*.62+side*u.x*sw*.12,y:v.y*T*.62+side*u.y*sw*.12};
-    if(e.v<.4)e={x:s.x+step.x,y:s.y+step.y};if(w.v<.4)w={x:e.x+step.x,y:e.y+step.y};return{s,e,w}};
-  let hem=1.95;const k1=p(iA[4]),k2=p(iB[4]);
-  if(k1.v>.5&&k2.v>.5){const K={x:(k1.x+k2.x)/2-M.x,y:(k1.y+k2.y)/2-M.y};hem=Math.min(Math.max((K.x*v.x+K.y*v.y)/T*.97,1.5),2.3)}
-  return{sw,T,u,v,M,P,arms:[arm(iA,-1),arm(iB,1)],hem,hands:[15,16,17,18,19,20,21,22].map(p).filter(q=>q.v>.4)};
-}
-
-// ---------- drawing a garment ----------
-function pathPts(g,pts){g.moveTo(pts[0].x,pts[0].y);for(let i=1;i<pts.length;i++)g.lineTo(pts[i].x,pts[i].y)}
-function strip(nodes,widths){const L=[],R=[];
-  nodes.forEach((n,i)=>{const a=nodes[Math.max(i-1,0)],b=nodes[Math.min(i+1,nodes.length-1)];let dx=b.x-a.x,dy=b.y-a.y;const d=Math.hypot(dx,dy)||1;
-    const nx=-dy/d,ny=dx/d,h=widths[i]/2;L.push({x:n.x+nx*h,y:n.y+ny*h});R.unshift({x:n.x-nx*h,y:n.y-ny*h})});return L.concat(R)}
-function drawGarment(g,F,s){
-  const{P,sw,T,u,v,M}=F,hb=s.kind==='dress'?F.hem:s.kind==='tee'||s.kind==='tank'?1.03:1.08;
-  const pat=g.createPattern(s.tile,'repeat');
-  g.fillStyle=pat;g.strokeStyle='rgba(0,0,0,.2)';g.lineWidth=Math.max(sw*.01,1);g.lineJoin='round';
-  // sleeves
-  if(s.kind==='tee'||s.kind==='long'||s.kind==='shirt'){
-    F.arms.forEach((A,i)=>{const side=i?1:-1,O=P(side*.6,.03),Ap=P(side*.55,.36),S0={x:(O.x+Ap.x)/2,y:(O.y+Ap.y)/2};
-      const w0=Math.hypot(O.x-Ap.x,O.y-Ap.y)*1.05;let nodes,widths;
-      if(s.kind==='tee'){const E={x:S0.x+(A.e.x-A.s.x)*.5,y:S0.y+(A.e.y-A.s.y)*.5};nodes=[S0,E];widths=[w0,sw*.3]}
-      else{nodes=[S0,A.e,A.w];widths=[w0,sw*.27,sw*.21]}
-      g.beginPath();pathPts(g,strip(nodes,widths));g.closePath();g.fill();g.stroke()});
-  }
-  // body
-  const q=(x,y)=>P(x,y);g.beginPath();
-  if(s.kind==='tank'||s.kind==='dress'){
-    const sideL=[q(-.14,-.03),q(-.3,-.02)],ctrlL=q(-.31,.3),pitL=q(-.5,.4);
-    g.moveTo(sideL[0].x,sideL[0].y);g.lineTo(sideL[1].x,sideL[1].y);g.quadraticCurveTo(ctrlL.x,ctrlL.y,pitL.x,pitL.y);
-    if(s.kind==='dress'){pathPts2(g,[q(-.43,.75),q(-.9,hb)]);const c=q(0,hb+.09),r=q(.9,hb);g.quadraticCurveTo(c.x,c.y,r.x,r.y);pathPts2(g,[q(.43,.75)])}
-    else{pathPts2(g,[q(-.48,.75),q(-.51,hb)]);const c=q(0,hb+.04),r=q(.51,hb);g.quadraticCurveTo(c.x,c.y,r.x,r.y);pathPts2(g,[q(.48,.75)])}
-    const pitR=q(.5,.4),ctrlR=q(.31,.3),sR=q(.3,-.02),nR=q(.14,-.03);g.lineTo(pitR.x,pitR.y);g.quadraticCurveTo(ctrlR.x,ctrlR.y,sR.x,sR.y);g.lineTo(nR.x,nR.y);
-    const nc=q(0,.42),nL=q(-.14,-.03);g.quadraticCurveTo(nc.x,nc.y,nL.x,nL.y);
-  }else{
-    const nw=s.neck==='boat'?.25:.17,dip=s.neck==='boat'?.07:s.kind==='shirt'?.1:.2;
-    pathPts(g,[q(-nw,-.04),q(-.6,.03),q(-.55,.36),q(-.5,.74),q(-.53,hb)]);
-    const c=q(0,hb+.04),r=q(.53,hb);g.quadraticCurveTo(c.x,c.y,r.x,r.y);
-    pathPts2(g,[q(.5,.74),q(.55,.36),q(.6,.03),q(nw,-.04)]);const nc=q(0,dip),nl=q(-nw,-.04);g.quadraticCurveTo(nc.x,nc.y,nl.x,nl.y);
-  }
-  g.closePath();g.fill();
-  // light and shadow across the body
-  g.save();g.globalCompositeOperation='source-atop';
-  const a=P(-.66,.5),b=P(.66,.5),gr=g.createLinearGradient(a.x,a.y,b.x,b.y);
-  gr.addColorStop(0,'rgba(0,0,0,.26)');gr.addColorStop(.24,'rgba(0,0,0,0)');gr.addColorStop(.5,'rgba(255,255,255,.07)');gr.addColorStop(.76,'rgba(0,0,0,0)');gr.addColorStop(1,'rgba(0,0,0,.26)');
-  g.fillStyle=gr;g.fillRect(0,0,g.canvas.width,g.canvas.height);
-  const top=P(0,-.05),bot=P(0,.25),gt=g.createLinearGradient(top.x,top.y,bot.x,bot.y);gt.addColorStop(0,'rgba(0,0,0,.12)');gt.addColorStop(1,'rgba(0,0,0,0)');
-  g.fillStyle=gt;g.fillRect(0,0,g.canvas.width,g.canvas.height);g.restore();
-  // seams, collar, buttons, pockets
-  g.beginPath();
-  if(s.kind!=='tank'&&s.kind!=='dress'){[-1,1].forEach(sd=>{const o=P(sd*.6,.03),m=P(sd*.5,.2),p2=P(sd*.55,.36);g.moveTo(o.x,o.y);g.quadraticCurveTo(m.x,m.y,p2.x,p2.y)})}
-  const h1=P(-.52,hb-.04),h2=P(.52,hb-.04);if(s.kind!=='dress'){g.moveTo(h1.x,h1.y);g.lineTo(h2.x,h2.y)}
-  g.stroke();
-  if(s.kind==='shirt'){g.fillStyle=pat;
-    [[-.17,-.13,-.24],[.17,.13,.24]].forEach(([n,t,o])=>{g.beginPath();pathPts(g,[P(n,-.05),P(t*.1,.13),P(o,.12)]);g.closePath();g.fill();g.stroke()});
-    const t0=P(0,.13),t1=P(0,hb);g.beginPath();g.moveTo(t0.x,t0.y);g.lineTo(t1.x,t1.y);g.stroke();
-    for(let y=.2;y<hb-.05;y+=.16){const c=P(0,y);g.beginPath();g.arc(c.x,c.y,Math.max(sw*.013,1.2),0,7);g.fillStyle='rgba(250,248,240,.92)';g.fill();g.stroke()}
-    if(s.pockets)[-1,1].forEach(sd=>{g.save();g.setLineDash([sw*.02,sw*.015]);g.strokeStyle='rgba(242,183,5,.7)';g.beginPath();pathPts(g,[P(sd*.13,.26),P(sd*.33,.26),P(sd*.33,.46),P(sd*.13,.46)]);g.closePath();g.stroke();g.restore()});
-  }
-}
-function pathPts2(g,pts){pts.forEach(p=>g.lineTo(p.x,p.y))}
-
-
 const video=document.createElement('video');video.playsInline=true;video.muted=true;
-const live=$('live'),lctx=live.getContext('2d');
-const looks=[$('lookA'),$('lookB')];let front=0;
-const cap=document.createElement('canvas'),capx=cap.getContext('2d',{willReadFrequently:true});
-const G=document.createElement('canvas'),gctx=G.getContext('2d');
-const TMP=document.createElement('canvas'),tctx=TMP.getContext('2d');
-let lm=null,hist=[],armed=true,anchor=null,lastSeen=0,lastL=null,shownAt=0,capColor=null,capTime=0;
-const pc=document.createElement('canvas');pc.width=pc.height=8;const pcx=pc.getContext('2d',{willReadFrequently:true});
-function patchColor(L){const W=video.videoWidth,H=video.videoHeight,a=L[11],b=L[12],h1=L[23],h2=L[24];
-  const cx=(a.x+b.x)/2*W,sw=Math.hypot((a.x-b.x)*W,(a.y-b.y)*H);let cy=(a.y+b.y)/2*H+sw*.7;
-  if((h1.visibility??0)>.5)cy=(a.y+b.y)/2*H*.45+(h1.y+h2.y)/2*H*.55;const s=Math.max(8,sw*.3);
-  pcx.drawImage(video,cx-s/2,cy-s/2,s,s,0,0,8,8);const d=pcx.getImageData(0,0,8,8).data;let r=0,g=0,bb=0;
-  for(let i=0;i<d.length;i+=4){r+=d[i];g+=d[i+1];bb+=d[i+2]}return[r/64,g/64,bb/64]}
+const live=$('live'),lctx=live.getContext('2d'),look=$('look'),octx=look.getContext('2d');
+const work=document.createElement('canvas'),wctx=work.getContext('2d',{willReadFrequently:true});
+const headC=document.createElement('canvas'),hctx=headC.getContext('2d');
+const tint=document.createElement('canvas'),tctx=tint.getContext('2d',{willReadFrequently:true});
+let lib=null,imgs={},item=0,bodyIds=[],body=0,lm=null,seg=null,tone=null,face=null,tintKey='',lastSeen=0,shown=false;
+const hint=t=>{$('hint').textContent=t};
+const SC=2; // the look is drawn at twice the stock picture size
 
-document.body.addEventListener('click',()=>{if(!document.fullscreenElement&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{})});
-const keepOn=async()=>{try{if(navigator.wakeLock)await navigator.wakeLock.request('screen')}catch(e){}};keepOn();document.addEventListener('visibilitychange',()=>{if(!document.hidden)keepOn()});
-const SERVER=new URLSearchParams(location.search).get('server')||'';let worn=null;
+// ---------- stock pictures ----------
+const loadImg=src=>new Promise((ok,bad)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=bad;i.src=src});
+async function loadLib(){
+  lib=await (await fetch('lib.json')).json();bodyIds=Object.keys(lib.bodies);
+  look.width=lib.w*SC;look.height=lib.h*SC;tint.width=lib.w;tint.height=lib.h;
+  await Promise.all(bodyIds.flatMap(b=>lib.items.map(async it=>{const k=b+'_'+it.id;
+    const [p,s]=await Promise.all([loadImg(`assets/${k}.jpg`),loadImg(`assets/${k}_skin.png`)]);
+    const c=document.createElement('canvas');c.width=lib.w;c.height=lib.h;const g=c.getContext('2d',{willReadFrequently:true});
+    g.drawImage(s,0,0);const m=g.getImageData(0,0,lib.w,lib.h).data,a=new Uint8Array(lib.w*lib.h);for(let i=0;i<a.length;i++)a[i]=m[i*4];
+    g.drawImage(p,0,0);imgs[k]={px:g.getImageData(0,0,lib.w,lib.h),skin:a}})));
+}
+// stock skin is shifted toward the customer's own skin tone so neck and arms match the face
+function retint(){
+  const b=bodyIds[body],k=b+'_'+lib.items[item].id,src=imgs[k],st=lib.bodies[b].tone,t=tone||st;
+  const key=k+'|'+t.map(v=>v>>3).join(',');if(key===tintKey)return;tintKey=key;
+  const r=[0,1,2].map(i=>Math.min(1.7,Math.max(.45,t[i]/st[i]))),out=new ImageData(new Uint8ClampedArray(src.px.data),lib.w,lib.h),d=out.data,s=src.skin;
+  for(let i=0;i<s.length;i++){const a=s[i]/255;if(!a)continue;const o=i*4;d[o]*=1+(r[0]-1)*a;d[o+1]*=1+(r[1]-1)*a;d[o+2]*=1+(r[2]-1)*a}
+  tctx.putImageData(out,0,0);
+}
 
-function hint(t,go){$('hint').textContent=t;$('hint').classList.toggle('go',!!go)}
-
-// ---------- stillness and holding ----------
-function judge(L,now){
-  const W=video.videoWidth,H=video.videoHeight,pt=i=>({x:(1-L[i].x)*W,y:L[i].y*H,v:L[i].visibility??1});
-  const s1=pt(11),s2=pt(12),w1=pt(15),w2=pt(16),sw=Math.hypot(s1.x-s2.x,s1.y-s2.y);
-  if(s1.v<.5||s2.v<.5||sw<20)return{state:'none'};
-  const mid={x:(s1.x+s2.x)/2,y:(s1.y+s2.y)/2};
-  const inFront=w=>w.v>.35&&w.y>mid.y-.7*sw&&w.y<mid.y+2.2*sw&&Math.abs(w.x-mid.x)<1.4*sw;
-  const holding=inFront(w1)||inFront(w2);
+// ---------- which piece is being held: nearest stock piece by colour ----------
+function colourSig(cx,cy,r){const x0=Math.max(0,cx-r|0),y0=Math.max(0,cy-r|0),w=Math.min(work.width-x0,2*r|0),h=Math.min(work.height-y0,2*r|0);if(w<4||h<4)return null;
+  const d=wctx.getImageData(x0,y0,w,h).data,hst=new Float32Array(64);let n=0;
+  for(let i=0;i<d.length;i+=4){hst[(d[i]>>6)*16+(d[i+1]>>6)*4+(d[i+2]>>6)]++;n++}for(let i=0;i<64;i++)hst[i]/=n;return hst}
+function nearest(sig){let best=0,bd=9;lib.items.forEach((it,i)=>{let d=0;for(let k=0;k<64;k++)d+=Math.abs(sig[k]-it.sig[k]);if(d<bd){bd=d;best=i}});return best}
+let hist=[],armed=true;
+function holding(L,now){const W=work.width,H=work.height,p=i=>({x:L[i].x*W,y:L[i].y*H,v:L[i].visibility??1});
+  const s1=p(11),s2=p(12),w1=p(15),w2=p(16),sw=Math.hypot(s1.x-s2.x,s1.y-s2.y),mid={x:(s1.x+s2.x)/2,y:(s1.y+s2.y)/2};
+  const front=w=>w.v>.35&&w.y>mid.y-.7*sw&&w.y<mid.y+2.2*sw&&Math.abs(w.x-mid.x)<1.4*sw,hold=front(w1)||front(w2);
   hist.push({t:now,p:[s1,s2,w1,w2]});while(hist.length&&now-hist[0].t>380)hist.shift();
-  let move=0;if(hist.length>3){const a=hist[0].p;hist.forEach(h=>h.p.forEach((q,i)=>{move=Math.max(move,Math.hypot(q.x-a[i].x,q.y-a[i].y))}))}
-  const still=hist.length>3&&now-hist[0].t>300&&move<.07*sw;
-  if(anchor&&Math.hypot(mid.x-anchor.x,mid.y-anchor.y)>.15*sw)armed=true;
-  if(!holding)armed=true;
-  if(holding&&capColor){const c=patchColor(L);if(Math.hypot(c[0]-capColor[0],c[1]-capColor[1],c[2]-capColor[2])>35)armed=true}
-  
-  return{state:holding?(still?'still':'holding'):'person',mid,sw};
-}
+  let mv=0;if(hist.length>3){const a=hist[0].p;hist.forEach(h=>h.p.forEach((q,i)=>{mv=Math.max(mv,Math.hypot(q.x-a[i].x,q.y-a[i].y))}))}
+  if(!hold)armed=true;
+  if(hold&&armed&&hist.length>3&&now-hist[0].t>300&&mv<.07*sw){armed=false;const sig=colourSig(mid.x,mid.y+sw*.75,sw*.16);if(sig){item=nearest(sig);return true}}
+  return false}
 
-// ---------- cut the real piece out of the camera picture, then fit it to the body ----------
-let piece=null,lm2=null,ref=null,refT=0;
-const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
-const Q=4,rc=mk(8,8),rcx=rc.getContext('2d',{willReadFrequently:true});
-// remember how the person looks with nothing held, so a held piece shows up as the part that changed
-function grabRef(j,now){const W=video.videoWidth,H=video.videoHeight,w=W/Q|0,h=H/Q|0;if(rc.width!==w){rc.width=w;rc.height=h}
-  rcx.setTransform(-1,0,0,1,w,0);rcx.drawImage(video,0,0,w,h);rcx.setTransform(1,0,0,1,0,0);
-  ref={d:rcx.getImageData(0,0,w,h).data,w,h,M:j.mid,sw:j.sw,t:now};refT=now}
-function sampleCloth(L){
-  const W=video.videoWidth,H=video.videoHeight,now=performance.now();
-  [cap,...looks].forEach(c=>{if(c.width!==W){c.width=W;c.height=H}});
-  capx.setTransform(-1,0,0,1,W,0);capx.drawImage(video,0,0,W,H);capx.setTransform(1,0,0,1,0,0);
-  let Lm=L.map(p=>({x:1-p.x,y:p.y,visibility:p.visibility})),body=null,bw=0,bh=0;
-  if(lm2){try{const r2=lm2.detect(cap);if(r2.landmarks&&r2.landmarks[0])Lm=r2.landmarks[0];
-    const mm=r2.segmentationMasks&&r2.segmentationMasks[0];if(mm){body=mm.getAsFloat32Array().slice();bw=mm.width;bh=mm.height;mm.close()}}catch(e){body=null}}
-  const F=frame(Lm,W,H),{M,u,v,sw,T}=F;
-  const q=Q,w=W/q|0,h=H/q|0,sc=mk(w,h),sx=sc.getContext('2d',{willReadFrequently:true});
-  sx.drawImage(cap,0,0,w,h);const d=sx.getImageData(0,0,w,h).data;
-  const c=F.P(0,.55),cx=c.x/q|0,cy=c.y/q|0,r=Math.max(3,sw*.16/q|0),bins=new Map();let n=0;
-  for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){if(x<0||y<0||x>=w||y>=h)continue;const i=(y*w+x)*4,k=(d[i]>>4)<<8|(d[i+1]>>4)<<4|d[i+2]>>4;
-    const e=bins.get(k)||[0,0,0,0];e[0]+=d[i];e[1]+=d[i+1];e[2]+=d[i+2];e[3]++;bins.set(k,e);n++}
-  const pal=[...bins.values()].filter(e=>e[3]>=n*.03).map(e=>[e[0]/e[3],e[1]/e[3],e[2]/e[3]]);
-  if(!pal.length)return false;
-  const pass=(src,grow,R)=>{const t=new Uint8Array(w*h),o=new Uint8Array(w*h);
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){let f=grow?0:1;for(let k=-R;k<=R;k++){const xx=x+k,val=xx<0||xx>=w?0:src[y*w+xx];if(grow?val:!val){f=grow?1:0;break}}t[y*w+x]=f}
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){let f=grow?0:1;for(let k=-R;k<=R;k++){const yy=y+k,val=yy<0||yy>=h?0:t[yy*w+x];if(grow?val:!val){f=grow?1:0;break}}o[y*w+x]=f}return o};
-  let allow=null,strict=null;
-  if(body){const b0=new Uint8Array(w*h);for(let y=0;y<h;y++)for(let x=0;x<w;x++)b0[y*w+x]=body[Math.min(bh-1,y*bh/h|0)*bw+Math.min(bw-1,x*bw/w|0)]>.5?1:0;
-    strict=b0;allow=pass(b0,true,Math.max(2,Math.round(sw*.3/q)))}
-  const hr=(sw*.2)**2;
-  const build=useRef=>{let m=new Uint8Array(w*h);const k=useRef?sw/ref.sw:1;
-    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const dx=x*q-M.x,dy=y*q-M.y,a=(dx*u.x+dy*u.y)/sw,bb=(dx*v.x+dy*v.y)/T,i=(y*w+x)*4;
-      if(bb<-.22||bb>2.7)continue;
-      if(useRef){if(Math.abs(a)>1.7)continue;const rx=(dx/k+ref.M.x)/q|0,ry=(dy/k+ref.M.y)/q|0;if(rx<0||ry<0||rx>=ref.w||ry>=ref.h)continue;const j=(ry*ref.w+rx)*4;
-        if(Math.abs(d[i]-ref.d[j])+Math.abs(d[i+1]-ref.d[j+1])+Math.abs(d[i+2]-ref.d[j+2])>70)m[y*w+x]=1}
-      else{if(Math.abs(a)>1.3||(allow&&!allow[y*w+x])||(strict&&bb<.08&&!strict[y*w+x]))continue;
-        for(const p of pal){if(Math.abs(d[i]-p[0])+Math.abs(d[i+1]-p[1])+Math.abs(d[i+2]-p[2])<45){m[y*w+x]=1;break}}}
-      if(m[y*w+x]&&useRef)for(const hp of F.hands)if((hp.x-x*q)**2+(hp.y-y*q)**2<hr){m[y*w+x]=0;break}}
-    if(useRef)m=pass(pass(m,false,1),true,1);
-    const comp=new Uint8Array(w*h),st=[];
-    for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){const kk=y*w+x;if(x>=0&&y>=0&&x<w&&y<h&&m[kk]&&!comp[kk]){comp[kk]=1;st.push(kk)}}
-    const seed=st.length;
-    while(st.length){const kk=st.pop(),x=kk%w,y=kk/w|0;
-      for(const[nx,ny]of[[x+1,y],[x-1,y],[x,y+1],[x,y-1],[x+2,y],[x-2,y],[x,y+2],[x,y-2]]){if(nx<0||ny<0||nx>=w||ny>=h)continue;const j=ny*w+nx;if(m[j]&&!comp[j]){comp[j]=1;st.push(j)}}}
-    return{comp,seed}};
-  const canRef=ref&&now-ref.t<45000&&sw/ref.sw>.7&&sw/ref.sw<1.45;
-  let g=canRef?build(true):null;if(!g||g.seed<r*r)g=build(false);
-  const comp=g.comp,R=Math.max(2,Math.round(sw*.1/q)),closed=pass(pass(comp,true,R),false,R);
-  let top=-1,bot=0,cnt=0,mx=0;const rows=new Uint16Array(h),lo=new Int16Array(h).fill(w),hi=new Int16Array(h).fill(-1);
-  for(let y=0;y<h;y++){let row=0;for(let x=0;x<w;x++){if(comp[y*w+x])closed[y*w+x]=1;if(closed[y*w+x]){row++;if(x<lo[y])lo[y]=x;if(x>hi[y])hi[y]=x}}rows[y]=row;if(row>mx)mx=row;cnt+=row}
-  for(let y=0;y<h;y++)if(rows[y]>=Math.max(3,mx*.25)){if(top<0)top=y;bot=y}
-  if(top<0||bot-top<4||cnt<(sw/q)*(sw/q)*.4)return false;
-  const fill=sx.createImageData(w,h),fd=fill.data,cm=sx.createImageData(w,h),md=cm.data;
-  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const k=y*w+x;if(!closed[k])continue;let s=-1;
-    if(comp[k]){s=k;md[k*4+3]=255}else for(let t=1;t<w;t++){if(x-t>=0&&comp[k-t]){s=k-t;break}if(x+t<w&&comp[k+t]){s=k+t;break}if(x-t<0&&x+t>=w)break}
-    const o=k*4;if(s>=0){fd[o]=d[s*4];fd[o+1]=d[s*4+1];fd[o+2]=d[s*4+2]}else{fd[o]=pal[0][0];fd[o+1]=pal[0][1];fd[o+2]=pal[0][2]}fd[o+3]=255}
-  const fc=mk(w,h),mc=mk(w,h);fc.getContext('2d').putImageData(fill,0,0);mc.getContext('2d').putImageData(cm,0,0);
-  const out=mk(W,H),og=out.getContext('2d');og.imageSmoothingQuality='high';og.drawImage(fc,0,0,W,H);
-  const sharp=mk(W,H),hg=sharp.getContext('2d');hg.imageSmoothingQuality='high';hg.drawImage(mc,0,0,W,H);hg.globalCompositeOperation='source-in';hg.drawImage(cap,0,0);
-  og.drawImage(sharp,0,0);
-  // body width of the piece, read from its middle rows; sleeves hang outside it
-  const med=a=>{a=[...a].sort((x,y)=>x-y);return a[a.length>>1]},len=bot-top,band=[];
-  for(let y=top+(len*.35|0);y<=top+(len*.75|0);y++)if(hi[y]>=0)band.push(y);
-  if(!band.length)return false;
-  const cx0=med(band.map(y=>(lo[y]+hi[y]+1)/2))*q,hwMed=Math.max(8,med(band.map(y=>(hi[y]-lo[y]+1)/2))*q);
-  const half=y=>hi[y]<0?0:Math.max(cx0-lo[y]*q,(hi[y]+1)*q-cx0);
-  let hwMax=hwMed;for(let y=top;y<=bot;y++)if((y-top)/len>=.6)hwMax=Math.max(hwMax,half(y));hwMax=Math.min(hwMax,hwMed*2.2);
-  const Lp=(len+1)*q,Wn=Math.ceil(2*hwMax),flat=mk(Wn,Lp),fg=flat.getContext('2d');
-  fg.beginPath();const lim=y=>(y-top)/len<.6?Math.min(half(y),hwMed*1.06):Math.min(half(y),hwMax);
-  for(let y=top;y<=bot;y++)fg.lineTo(Wn/2-lim(y),(y-top)*q);for(let y=bot;y>=top;y--)fg.lineTo(Wn/2+lim(y),(y-top+1)*q);fg.closePath();fg.clip();
-  fg.drawImage(out,Wn/2-cx0,-top*q);
-  // squeeze the sides the way cloth turns away around a body, and darken them
-  const tex=mk(Wn,Lp),tg=tex.getContext('2d'),f=x=>{const t=(x-Wn/2)/hwMed,s=Math.sign(t),a=Math.abs(t);return Wn/2+hwMed*s*(a<=1?.55*a+.45*Math.sin(a*Math.PI/2):1+.55*(a-1))};
-  const N=64;for(let i=0;i<N;i++){const x0=i*Wn/N,x1=(i+1)*Wn/N,a=f(x0),b2=f(x1);tg.drawImage(flat,x0,0,x1-x0,Lp,a,0,b2-a+.6,Lp)}
-  const gr=tg.createLinearGradient(Wn/2-hwMed,0,Wn/2+hwMed,0);[[0,.38],[.14,.14],[.34,0],[.5,0],[.66,0],[.86,.14],[1,.38]].forEach(([p,al])=>gr.addColorStop(p,`rgba(0,0,0,${al})`));
-  tg.globalCompositeOperation='source-atop';tg.fillStyle=gr;tg.fillRect(0,0,Wn,Lp);tg.globalCompositeOperation='source-over';
-  // sleeves: whatever hangs outside the body width in the upper half
-  const sl=[null,null],sh=Math.round(Lp*.55);let eL=0,eR=0;
-  for(let y=top;y<=top+(len*.55|0);y++){if(hi[y]<0)continue;eL=Math.max(eL,cx0-hwMed-lo[y]*q);eR=Math.max(eR,(hi[y]+1)*q-cx0-hwMed)}
-  [[eL,cx0-hwMed-eL],[eR,cx0+hwMed]].forEach(([e,x0],i)=>{if(e>hwMed*.25){e=Math.min(e,hwMed*1.6)|0;const p=mk(e+8,sh);p.getContext('2d').drawImage(out,i?-(x0-8):-(cx0-hwMed-e),-top*q);sl[i]={c:p,w:e+8}}});
-  piece={tex,Wn,Lp,hwMed,lenB:Lp/T,sw0:sw,sl};return true;
-}
-const prof=b=>{const k=[[-.3,.6],[0,.6],[.35,.53],[.7,.47],[1,.55],[9,.55]];for(let i=1;i<k.length;i++)if(b<=k[i][0]){const t=(b-k[i-1][0])/(k[i][0]-k[i-1][0]);return k[i-1][1]+t*(k[i][1]-k[i-1][1])}return .55};
-function dress(L){
-  const W=video.videoWidth,H=video.videoHeight;
-  [cap,...looks].forEach(c=>{if(c.width!==W){c.width=W;c.height=H}});
-  capx.setTransform(-1,0,0,1,W,0);capx.drawImage(video,0,0,W,H);capx.setTransform(1,0,0,1,0,0);
-  const out=looks[0].getContext('2d');
-  if(worn){out.drawImage(worn,0,0,W,H);return}
-  out.drawImage(cap,0,0);
-  if(!piece||!L)return;
-  const F=frame(L.map(p=>({x:1-p.x,y:p.y,visibility:p.visibility})),W,H),{u,v,sw,T}=F,k=sw/piece.sw0;
-  // sleeves first, turned to follow each upper arm
-  piece.sl.forEach((s,i)=>{if(!s)return;const A=F.arms[i];let dx=A.e.x-A.s.x,dy=A.e.y-A.s.y;const dl=Math.hypot(dx,dy)||1;dx/=dl;dy/=dl;
-    const o=F.P(i?.46:-.46,-.1);out.setTransform(dy*k,-dx*k,dx*k,dy*k,o.x,o.y);out.drawImage(s.c,i?-8:-(s.w-8),0)});
-  // body of the piece in thin bands, each band as wide as the body is at that height
-  const n=36,shh=piece.Lp/n,bandPx=piece.lenB*T/n,sy=(bandPx+1.2)/shh;
-  for(let i=0;i<n;i++){const b=-.12+(i/n)*piece.lenB,C=F.P(0,b),sxk=prof(Math.min(b,1))*sw*1.07/piece.hwMed;
-    out.setTransform(u.x*sxk,u.y*sxk,v.x*sy,v.y*sy,C.x,C.y);out.drawImage(piece.tex,0,i*shh,piece.Wn,shh,-piece.Wn/2,0,piece.Wn,shh)}
-  out.setTransform(1,0,0,1,0,0);
-}
-function capture(L){const ok=sampleCloth(L);worn=null;
-  if(SERVER&&ok)cap.toBlob(async b=>{try{const r=await fetch(SERVER,{method:'POST',headers:{'Content-Type':'image/jpeg'},body:b});if(r.ok)worn=await createImageBitmap(await r.blob())}catch(e){}},'image/jpeg',.85);
-  $('idle').style.opacity=0;looks[0].classList.add('on');shownAt=performance.now();return ok}
-window.__capNow=()=>lastL&&capture(lastL);
-addEventListener('keydown',e=>{if(e.code==='Space'&&lastL){e.preventDefault();capColor=patchColor(lastL);capTime=performance.now();capture(lastL)}});
+// ---------- the customer's own head, cut from the camera and set on the stock body ----------
+function drawLook(L,cat,cw,ch){
+  const W=work.width,H=work.height,e1={x:L[7].x*W,y:L[7].y*H},e2={x:L[8].x*W,y:L[8].y*H},c={x:(e1.x+e2.x)/2,y:(e1.y+e2.y)/2},R=Math.hypot(e1.x-e2.x,e1.y-e2.y);
+  if(R<8)return false;
+  const shY=(L[11].y+L[12].y)/2*H,fe=Math.max(4,R*.22),kx0=cw/W,ky0=ch/H;let chin=-1;
+  for(let y=Math.min(H-1,shY+R|0);y>c.y&&chin<0;y--)for(const dx of[-.3,0,.3]){const xx=Math.max(0,Math.min(W-1,c.x+dx*R|0));if(cat[Math.min(ch-1,y*ky0|0)*cw+Math.min(cw-1,xx*kx0|0)]===3){chin=y;break}}
+  const cut=Math.max(shY-R*.05,chin+R*.4);
+  const x0=Math.max(0,c.x-2.3*R|0),x1=Math.min(W,c.x+2.3*R|0),y0=Math.max(0,c.y-2.7*R|0),y1=Math.min(H,cut|0),w=x1-x0,h=y1-y0;if(w<8||h<8)return false;
+  const im=wctx.getImageData(x0,y0,w,h),d=im.data,kx=cw/W,ky=ch/H;let tr=0,tg=0,tb=0,tn=0,fl=w,fr=-1,fbot=-1;
+  for(let y=0;y<h;y++){const my=Math.min(ch-1,(y+y0)*ky|0)*cw,fa=Math.max(0,Math.min(1,(cut-(y+y0))/fe));
+    for(let x=0;x<w;x++){const k=cat[my+Math.min(cw-1,(x+x0)*kx|0)],o=(y*w+x)*4;
+      if(k===3){if(((x+y)&3)===0){tr+=d[o];tg+=d[o+1];tb+=d[o+2];tn++}d[o+3]=255*fa;if(x<fl)fl=x;if(x>fr)fr=x;fbot=y}
+      else if(k===1||k===2)d[o+3]=255*fa;else d[o+3]=0}}
+  if(fr<fl+6)return false;
+  if(tn>40){const t=[tr/tn,tg/tn,tb/tn];tone=tone?tone.map((v,i)=>v*.85+t[i]*.15):t}
+  if(headC.width!==w||headC.height!==h){headC.width=w;headC.height=h}hctx.putImageData(im,0,0);
+  retint();
+  // eyes and mouth set the size and place of her head on the stock neck
+  const ex=(L[2].x+L[5].x)/2*W,ey=(L[2].y+L[5].y)/2*H,mx=(L[9].x+L[10].x)/2*W,my2=(L[9].y+L[10].y)/2*H,m=[Math.hypot(ex-mx,ey-my2),mx,my2];
+  face=face?face.map((v,i)=>v*.6+m[i]*.4):m;
+  const B=lib.bodies[bodyIds[body]],s=Math.hypot(B.eye[0]-B.mouth[0],B.eye[1]-B.mouth[1])*SC/face[0];
+  octx.setTransform(1,0,0,1,0,0);octx.imageSmoothingQuality='high';octx.drawImage(tint,0,0,look.width,look.height);
+  octx.setTransform(-s,0,0,s,B.mouth[0]*SC,B.mouth[1]*SC);octx.drawImage(headC,x0-face[1],y0-face[2]);octx.setTransform(1,0,0,1,0,0);
+  return true}
+
+// ---------- tap left or right edge for the next piece, middle for another body ----------
+$('stage').addEventListener('click',e=>{if(!lib)return;const x=e.clientX/innerWidth;
+  if(x<.33)item=(item+lib.items.length-1)%lib.items.length;else if(x>.67)item=(item+1)%lib.items.length;else body=(body+1)%bodyIds.length;tintKey=''});
+const keepOn=async()=>{try{if(navigator.wakeLock)await navigator.wakeLock.request('screen')}catch(e){}};keepOn();document.addEventListener('visibilitychange',()=>{if(!document.hidden)keepOn()});
 
 // ---------- main loop ----------
-let lastT=-1,frames=0,fpsT=performance.now();
+let lastT=-1;
 function loop(){
   const now=performance.now();
   try{
-  if(video.readyState>=2){
-    const W=video.videoWidth,H=video.videoHeight;
-    if(live.width!==W){live.width=W;live.height=H}
-    lctx.setTransform(-1,0,0,1,W,0);lctx.drawImage(video,0,0,W,H);lctx.setTransform(1,0,0,1,0,0);
-    if(lm&&video.currentTime!==lastT){lastT=video.currentTime;
-      const r=lm.detectForVideo(video,now),L=r.landmarks&&r.landmarks[0];
-      if(L){lastSeen=now;lastL=L;
-        lctx.fillStyle='#f2b705';[11,12,13,14,15,16,23,24].forEach(i=>{if((L[i].visibility??1)>.4){lctx.beginPath();lctx.arc((1-L[i].x)*W,L[i].y*H,Math.max(4,W/160),0,7);lctx.fill()}});
-        const j=judge(L,now);if(j.state==='person'&&now-refT>250)grabRef(j,now);
-        
-        if(j.state==='still'&&armed){armed=false;anchor=j.mid;capColor=patchColor(L);capTime=now;hint(capture(L)?'Got your piece. Put it down and look':'Could not read the piece, hold it flat',true)}
-        else if(j.state==='still')hint('Looking good',true);
-        else if(j.state==='holding')hint('Hold still a moment to pick up the piece');
-        else if(j.state==='person')hint(piece?'Hold up another piece any time':'Hold a piece against you');
-        else hint('Step in front of the mirror');
-        if(shownAt)dress(L);
-      }else{hint('Step in front of the mirror');hist=[]}
-    }
-    if(now-lastSeen>4000&&shownAt){looks.forEach(c=>c.classList.remove('on'));$('idle').style.opacity=1;shownAt=0;armed=true;piece=null;worn=null}
+  if(video.readyState>=2&&lm&&seg&&lib&&video.currentTime!==lastT){lastT=video.currentTime;
+    const W=360,H=Math.round(360*video.videoHeight/video.videoWidth);if(work.width!==W||work.height!==H){work.width=W;work.height=H;live.width=W;live.height=H}
+    wctx.drawImage(video,0,0,W,H);
+    lctx.setTransform(-1,0,0,1,W,0);lctx.drawImage(work,0,0);lctx.setTransform(1,0,0,1,0,0);
+    const L=(lm.detectForVideo(work,now).landmarks||[])[0];
+    if(L&&(L[11].visibility??1)>.4&&(L[12].visibility??1)>.4){lastSeen=now;
+      holding(L,now);
+      const r=seg.segmentForVideo(work,now),m=r.categoryMask,ok=drawLook(L,m.getAsUint8Array(),m.width,m.height);m.close();
+      if(ok){if(!shown){shown=true;look.classList.add('on');$('idle').style.opacity=0}hint(lib.items[item].name)}
+    }else if(now-lastSeen>3000){if(shown){shown=false;look.classList.remove('on');$('idle').style.opacity=1;tone=null;face=null;tintKey=''}hint('Step in front of the mirror')}
   }
   }catch(e){hint('Problem: '+(e&&e.message||e));console.error(e)}
   requestAnimationFrame(loop);
 }
 
-// ---------- start ----------
 (async()=>{
-  try{const st=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:720},height:{ideal:1280},aspectRatio:{ideal:.5625},facingMode:'user'},audio:false});
-    video.srcObject=st;await video.play()}
-  catch(e){hint('Camera blocked');$('idleText').textContent='Allow the camera in the browser bar, then reload this page.';return}
+  try{const st=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:720},height:{ideal:1280},aspectRatio:{ideal:.5625},facingMode:'user'},audio:false});video.srcObject=st;await video.play()}
+  catch(e){hint('Camera blocked');$('idleText').textContent='Allow the camera, then reload this page.';return}
   hint('Getting ready…');requestAnimationFrame(loop);
   try{
-    const V='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-    const lib=await import(V+'/vision_bundle.mjs');
-    const fs=await lib.FilesetResolver.forVisionTasks(V+'/wasm');
-    const opts=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',delegate:d},runningMode:'VIDEO',numPoses:1});
-    try{lm=await lib.PoseLandmarker.createFromOptions(fs,opts('GPU'))}catch(e){lm=await lib.PoseLandmarker.createFromOptions(fs,opts('CPU'))}
-    hint('Hold a piece against you');
-    try{lm2=await lib.PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',delegate:'CPU'},runningMode:'IMAGE',numPoses:1,outputSegmentationMasks:true})}catch(e){lm2=null}
-  }catch(e){hint('Could not load the body tracker. Check the internet and reload.')}
+    const V='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14',G='https://storage.googleapis.com/mediapipe-models/';
+    const [mp]=await Promise.all([import(V+'/vision_bundle.mjs'),loadLib()]);
+    const fs=await mp.FilesetResolver.forVisionTasks(V+'/wasm');
+    const mk=async(C,o)=>{try{return await C.createFromOptions(fs,{...o,baseOptions:{...o.baseOptions,delegate:'GPU'}})}catch(e){return await C.createFromOptions(fs,{...o,baseOptions:{...o.baseOptions,delegate:'CPU'}})}};
+    lm=await mk(mp.PoseLandmarker,{baseOptions:{modelAssetPath:G+'pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'},runningMode:'VIDEO',numPoses:1});
+    seg=await mk(mp.ImageSegmenter,{baseOptions:{modelAssetPath:G+'image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite'},runningMode:'VIDEO',outputCategoryMask:true,outputConfidenceMasks:false});
+    hint('Step in front of the mirror');
+  }catch(e){hint('Could not load. Check the internet and reload.');console.error(e)}
 })();
 }
 </script>
