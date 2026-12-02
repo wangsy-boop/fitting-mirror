@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Fitting Mirror</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--red:#e63b2e;--tag:#f2b705;--ink:#f3efea;--bg:#121110}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow:hidden}
+.awning{position:fixed;top:0;left:0;right:0;height:14px;background:repeating-linear-gradient(90deg,var(--red) 0 40px,#fff 40px 80px);z-index:5}
+#stage{position:fixed;inset:14px 0 0 0;display:grid;place-items:center}
+#stage canvas{position:absolute;max-width:100%;max-height:100%;opacity:0;transition:opacity .25s}
+#stage canvas.on{opacity:1}
+#idle{position:absolute;text-align:center;padding:24px;max-width:640px;transition:opacity .3s}
+#idle h1{font:800 clamp(34px,6vw,64px)/1.05 Archivo,sans-serif;margin:0 0 14px}
+#idle p{font-size:clamp(17px,2.2vw,24px);color:#bdb5ad;margin:0}
+#stage canvas{width:100%;height:100%;object-fit:cover}
+#inset{position:fixed;right:10px;top:24px;width:24vw;max-width:200px;border-radius:12px;overflow:hidden;border:2px solid rgba(255,255,255,.5);background:#000;z-index:6}
+#inset canvas{display:block;width:100%}
+#hint{position:fixed;left:0;right:0;bottom:0;padding:16px 14px calc(16px + env(safe-area-inset-bottom));background:rgba(0,0,0,.6);font:600 clamp(17px,4.6vw,26px) Inter,sans-serif;text-align:center;z-index:6}
+#hint.go{background:var(--red)}
+</style>
+</head>
+<body>
+<div class="awning"></div>
+<div id="stage">
+  <div id="idle"><h1>Hold it up, see it on</h1><p id="idleText">Pick any piece, hold it against you, and look in the mirror.</p></div>
+  <canvas id="lookA"></canvas><canvas id="lookB"></canvas>
+</div>
+<div id="inset"><canvas id="live"></canvas></div>
+<div id="hint">Starting the camera…</div>
+<script type="module">
+{
+const $=id=>document.getElementById(id);
+let kind='tee';
+// ---------- body frame from landmarks ----------
+function frame(L,W,H){
+  const p=i=>({x:L[i].x*W,y:L[i].y*H,v:L[i].visibility??1});
+  let a=p(11),b=p(12),iA=[11,13,15,23,25],iB=[12,14,16,24,26];
+  if(a.x>b.x){[a,b]=[b,a];[iA,iB]=[iB,iA]}
+  const sw=Math.hypot(b.x-a.x,b.y-a.y),u={x:(b.x-a.x)/sw,y:(b.y-a.y)/sw},M={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+  const h1=p(iA[3]),h2=p(iB[3]);let v,T;
+  if(h1.v>.5&&h2.v>.5&&h1.y<H*1.08&&h2.y<H*1.08){const Mh={x:(h1.x+h2.x)/2,y:(h1.y+h2.y)/2};T=Math.hypot(Mh.x-M.x,Mh.y-M.y);v={x:(Mh.x-M.x)/T,y:(Mh.y-M.y)/T}}
+  else{T=sw*1.45;v={x:-u.y,y:u.x}}
+  T=Math.min(Math.max(T,sw*1.05),sw*2.2);
+  const P=(x,y)=>({x:M.x+x*sw*u.x+y*T*v.x,y:M.y+x*sw*u.y+y*T*v.y});
+  const arm=(ids,side)=>{const s=p(ids[0]);let e=p(ids[1]),w=p(ids[2]);
+    const step={x:v.x*T*.62+side*u.x*sw*.12,y:v.y*T*.62+side*u.y*sw*.12};
+    if(e.v<.4)e={x:s.x+step.x,y:s.y+step.y};if(w.v<.4)w={x:e.x+step.x,y:e.y+step.y};return{s,e,w}};
+  let hem=1.95;const k1=p(iA[4]),k2=p(iB[4]);
+  if(k1.v>.5&&k2.v>.5){const K={x:(k1.x+k2.x)/2-M.x,y:(k1.y+k2.y)/2-M.y};hem=Math.min(Math.max((K.x*v.x+K.y*v.y)/T*.97,1.5),2.3)}
+  return{sw,T,u,v,M,P,arms:[arm(iA,-1),arm(iB,1)],hem,hands:[15,16,17,18,19,20,21,22].map(p).filter(q=>q.v>.4)};
+}
+
+// ---------- drawing a garment ----------
+function pathPts(g,pts){g.moveTo(pts[0].x,pts[0].y);for(let i=1;i<pts.length;i++)g.lineTo(pts[i].x,pts[i].y)}
+function strip(nodes,widths){const L=[],R=[];
+  nodes.forEach((n,i)=>{const a=nodes[Math.max(i-1,0)],b=nodes[Math.min(i+1,nodes.length-1)];let dx=b.x-a.x,dy=b.y-a.y;const d=Math.hypot(dx,dy)||1;
+    const nx=-dy/d,ny=dx/d,h=widths[i]/2;L.push({x:n.x+nx*h,y:n.y+ny*h});R.unshift({x:n.x-nx*h,y:n.y-ny*h})});return L.concat(R)}
+function drawGarment(g,F,s){
+  const{P,sw,T,u,v,M}=F,hb=s.kind==='dress'?F.hem:s.kind==='tee'||s.kind==='tank'?1.03:1.08;
+  const pat=g.createPattern(s.tile,'repeat');
+  g.fillStyle=pat;g.strokeStyle='rgba(0,0,0,.2)';g.lineWidth=Math.max(sw*.01,1);g.lineJoin='round';
+  // sleeves
+  if(s.kind==='tee'||s.kind==='long'||s.kind==='shirt'){
+    F.arms.forEach((A,i)=>{const side=i?1:-1,O=P(side*.6,.03),Ap=P(side*.55,.36),S0={x:(O.x+Ap.x)/2,y:(O.y+Ap.y)/2};
+      const w0=Math.hypot(O.x-Ap.x,O.y-Ap.y)*1.05;let nodes,widths;
+      if(s.kind==='tee'){const E={x:S0.x+(A.e.x-A.s.x)*.5,y:S0.y+(A.e.y-A.s.y)*.5};nodes=[S0,E];widths=[w0,sw*.3]}
+      else{nodes=[S0,A.e,A.w];widths=[w0,sw*.27,sw*.21]}
+      g.beginPath();pathPts(g,strip(nodes,widths));g.closePath();g.fill();g.stroke()});
+  }
+  // body
+  const q=(x,y)=>P(x,y);g.beginPath();
+  if(s.kind==='tank'||s.kind==='dress'){
+    const sideL=[q(-.14,-.03),q(-.3,-.02)],ctrlL=q(-.31,.3),pitL=q(-.5,.4);
+    g.moveTo(sideL[0].x,sideL[0].y);g.lineTo(sideL[1].x,sideL[1].y);g.quadraticCurveTo(ctrlL.x,ctrlL.y,pitL.x,pitL.y);
+    if(s.kind==='dress'){pathPts2(g,[q(-.43,.75),q(-.9,hb)]);const c=q(0,hb+.09),r=q(.9,hb);g.quadraticCurveTo(c.x,c.y,r.x,r.y);pathPts2(g,[q(.43,.75)])}
+    else{pathPts2(g,[q(-.48,.75),q(-.51,hb)]);const c=q(0,hb+.04),r=q(.51,hb);g.quadraticCurveTo(c.x,c.y,r.x,r.y);pathPts2(g,[q(.48,.75)])}
+    const pitR=q(.5,.4),ctrlR=q(.31,.3),sR=q(.3,-.02),nR=q(.14,-.03);g.lineTo(pitR.x,pitR.y);g.quadraticCurveTo(ctrlR.x,ctrlR.y,sR.x,sR.y);g.lineTo(nR.x,nR.y);
+    const nc=q(0,.42),nL=q(-.14,-.03);g.quadraticCurveTo(nc.x,nc.y,nL.x,nL.y);
+  }else{
+    const nw=s.neck==='boat'?.25:.17,dip=s.neck==='boat'?.07:s.kind==='shirt'?.1:.2;
+    pathPts(g,[q(-nw,-.04),q(-.6,.03),q(-.55,.36),q(-.5,.74),q(-.53,hb)]);
+    const c=q(0,hb+.04),r=q(.53,hb);g.quadraticCurveTo(c.x,c.y,r.x,r.y);
+    pathPts2(g,[q(.5,.74),q(.55,.36),q(.6,.03),q(nw,-.04)]);const nc=q(0,dip),nl=q(-nw,-.04);g.quadraticCurveTo(nc.x,nc.y,nl.x,nl.y);
+  }
+  g.closePath();g.fill();
+  // light and shadow across the body
+  g.save();g.globalCompositeOperation='source-atop';
+  const a=P(-.66,.5),b=P(.66,.5),gr=g.createLinearGradient(a.x,a.y,b.x,b.y);
+  gr.addColorStop(0,'rgba(0,0,0,.26)');gr.addColorStop(.24,'rgba(0,0,0,0)');gr.addColorStop(.5,'rgba(255,255,255,.07)');gr.addColorStop(.76,'rgba(0,0,0,0)');gr.addColorStop(1,'rgba(0,0,0,.26)');
+  g.fillStyle=gr;g.fillRect(0,0,g.canvas.width,g.canvas.height);
+  const top=P(0,-.05),bot=P(0,.25),gt=g.createLinearGradient(top.x,top.y,bot.x,bot.y);gt.addColorStop(0,'rgba(0,0,0,.12)');gt.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle=gt;g.fillRect(0,0,g.canvas.width,g.canvas.height);g.restore();
+  // seams, collar, buttons, pockets
+  g.beginPath();
+  if(s.kind!=='tank'&&s.kind!=='dress'){[-1,1].forEach(sd=>{const o=P(sd*.6,.03),m=P(sd*.5,.2),p2=P(sd*.55,.36);g.moveTo(o.x,o.y);g.quadraticCurveTo(m.x,m.y,p2.x,p2.y)})}
+  const h1=P(-.52,hb-.04),h2=P(.52,hb-.04);if(s.kind!=='dress'){g.moveTo(h1.x,h1.y);g.lineTo(h2.x,h2.y)}
+  g.stroke();
+  if(s.kind==='shirt'){g.fillStyle=pat;
+    [[-.17,-.13,-.24],[.17,.13,.24]].forEach(([n,t,o])=>{g.beginPath();pathPts(g,[P(n,-.05),P(t*.1,.13),P(o,.12)]);g.closePath();g.fill();g.stroke()});
+    const t0=P(0,.13),t1=P(0,hb);g.beginPath();g.moveTo(t0.x,t0.y);g.lineTo(t1.x,t1.y);g.stroke();
+    for(let y=.2;y<hb-.05;y+=.16){const c=P(0,y);g.beginPath();g.arc(c.x,c.y,Math.max(sw*.013,1.2),0,7);g.fillStyle='rgba(250,248,240,.92)';g.fill();g.stroke()}
+    if(s.pockets)[-1,1].forEach(sd=>{g.save();g.setLineDash([sw*.02,sw*.015]);g.strokeStyle='rgba(242,183,5,.7)';g.beginPath();pathPts(g,[P(sd*.13,.26),P(sd*.33,.26),P(sd*.33,.46),P(sd*.13,.46)]);g.closePath();g.stroke();g.restore()});
+  }
+}
+function pathPts2(g,pts){pts.forEach(p=>g.lineTo(p.x,p.y))}
+
+
+const video=document.createElement('video');video.playsInline=true;video.muted=true;
+const live=$('live'),lctx=live.getContext('2d');
+const looks=[$('lookA'),$('lookB')];let front=0;
+const cap=document.createElement('canvas'),capx=cap.getContext('2d',{willReadFrequently:true});
+const G=document.createElement('canvas'),gctx=G.getContext('2d');
+const TMP=document.createElement('canvas'),tctx=TMP.getContext('2d');
+let lm=null,hist=[],armed=true,anchor=null,lastSeen=0,lastL=null,shownAt=0,capColor=null,capTime=0;
+const pc=document.createElement('canvas');pc.width=pc.height=8;const pcx=pc.getContext('2d',{willReadFrequently:true});
+function patchColor(L){const W=video.videoWidth,H=video.videoHeight,a=L[11],b=L[12],h1=L[23],h2=L[24];
+  const cx=(a.x+b.x)/2*W,sw=Math.hypot((a.x-b.x)*W,(a.y-b.y)*H);let cy=(a.y+b.y)/2*H+sw*.7;
+  if((h1.visibility??0)>.5)cy=(a.y+b.y)/2*H*.45+(h1.y+h2.y)/2*H*.55;const s=Math.max(8,sw*.3);
+  pcx.drawImage(video,cx-s/2,cy-s/2,s,s,0,0,8,8);const d=pcx.getImageData(0,0,8,8).data;let r=0,g=0,bb=0;
+  for(let i=0;i<d.length;i+=4){r+=d[i];g+=d[i+1];bb+=d[i+2]}return[r/64,g/64,bb/64]}
+
+document.body.addEventListener('click',()=>{if(!document.fullscreenElement&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{})});
+const keepOn=async()=>{try{if(navigator.wakeLock)await navigator.wakeLock.request('screen')}catch(e){}};keepOn();document.addEventListener('visibilitychange',()=>{if(!document.hidden)keepOn()});
+const SERVER=new URLSearchParams(location.search).get('server')||'';let worn=null;
+
+function hint(t,go){$('hint').textContent=t;$('hint').classList.toggle('go',!!go)}
+
+// ---------- stillness and holding ----------
+function judge(L,now){
+  const W=video.videoWidth,H=video.videoHeight,pt=i=>({x:(1-L[i].x)*W,y:L[i].y*H,v:L[i].visibility??1});
+  const s1=pt(11),s2=pt(12),w1=pt(15),w2=pt(16),sw=Math.hypot(s1.x-s2.x,s1.y-s2.y);
+  if(s1.v<.5||s2.v<.5||sw<20)return{state:'none'};
+  const mid={x:(s1.x+s2.x)/2,y:(s1.y+s2.y)/2};
+  const inFront=w=>w.v>.35&&w.y>mid.y-.7*sw&&w.y<mid.y+2.2*sw&&Math.abs(w.x-mid.x)<1.4*sw;
+  const holding=inFront(w1)||inFront(w2);
+  hist.push({t:now,p:[s1,s2,w1,w2]});while(hist.length&&now-hist[0].t>380)hist.shift();
+  let move=0;if(hist.length>3){const a=hist[0].p;hist.forEach(h=>h.p.forEach((q,i)=>{move=Math.max(move,Math.hypot(q.x-a[i].x,q.y-a[i].y))}))}
+  const still=hist.length>3&&now-hist[0].t>300&&move<.07*sw;
+  if(anchor&&Math.hypot(mid.x-anchor.x,mid.y-anchor.y)>.15*sw)armed=true;
+  if(!holding)armed=true;
+  if(holding&&capColor){const c=patchColor(L);if(Math.hypot(c[0]-capColor[0],c[1]-capColor[1],c[2]-capColor[2])>35)armed=true}
+  
+  return{state:holding?(still?'still':'holding'):'person',mid,sw};
+}
+
+// ---------- cut the real piece out of the camera picture, then keep it on the body ----------
+let piece=null,lm2=null;
+const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+function sampleCloth(L){
+  const W=video.videoWidth,H=video.videoHeight;
+  [cap,...looks].forEach(c=>{if(c.width!==W){c.width=W;c.height=H}});
+  capx.setTransform(-1,0,0,1,W,0);capx.drawImage(video,0,0,W,H);capx.setTransform(1,0,0,1,0,0);
+  let Lm=L.map(p=>({x:1-p.x,y:p.y,visibility:p.visibility})),body=null,bw=0,bh=0;
+  if(lm2){try{const r2=lm2.detect(cap);if(r2.landmarks&&r2.landmarks[0])Lm=r2.landmarks[0];
+    const mm=r2.segmentationMasks&&r2.segmentationMasks[0];if(mm){body=mm.getAsFloat32Array().slice();bw=mm.width;bh=mm.height;mm.close()}}catch(e){body=null}}
+  const F=frame(Lm,W,H),{M,u,v,sw,T}=F;
+  const q=4,w=W/q|0,h=H/q|0,sc=mk(w,h),sx=sc.getContext('2d',{willReadFrequently:true});
+  sx.drawImage(cap,0,0,w,h);const img=sx.getImageData(0,0,w,h),d=img.data;
+  // colours of the piece, read from a patch at mid-chest
+  const c=F.P(0,.55),cx=c.x/q|0,cy=c.y/q|0,r=Math.max(3,sw*.16/q|0),bins=new Map();let n=0;
+  for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){if(x<0||y<0||x>=w||y>=h)continue;const i=(y*w+x)*4,k=(d[i]>>4)<<8|(d[i+1]>>4)<<4|d[i+2]>>4;
+    const e=bins.get(k)||[0,0,0,0];e[0]+=d[i];e[1]+=d[i+1];e[2]+=d[i+2];e[3]++;bins.set(k,e);n++}
+  const pal=[...bins.values()].filter(e=>e[3]>=n*.03).map(e=>[e[0]/e[3],e[1]/e[3],e[2]/e[3]]);
+  if(!pal.length)return false;
+  const pass=(src,grow,R)=>{const t=new Uint8Array(w*h),o=new Uint8Array(w*h);
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){let f=grow?0:1;for(let k=-R;k<=R;k++){const xx=x+k,val=xx<0||xx>=w?0:src[y*w+xx];if(grow?val:!val){f=grow?1:0;break}}t[y*w+x]=f}
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){let f=grow?0:1;for(let k=-R;k<=R;k++){const yy=y+k,val=yy<0||yy>=h?0:t[yy*w+x];if(grow?val:!val){f=grow?1:0;break}}o[y*w+x]=f}return o};
+  let allow=null,strict=null;
+  if(body){const b0=new Uint8Array(w*h);for(let y=0;y<h;y++)for(let x=0;x<w;x++)b0[y*w+x]=body[Math.min(bh-1,y*bh/h|0)*bw+Math.min(bw-1,x*bw/w|0)]>.5?1:0;
+    strict=b0;allow=pass(b0,true,Math.max(2,Math.round(sw*.3/q)))}
+  const match=new Uint8Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const dx=x*q-M.x,dy=y*q-M.y,a=(dx*u.x+dy*u.y)/sw,bb=(dx*v.x+dy*v.y)/T;
+    if(Math.abs(a)>1.3||bb<-.22||bb>2.7||(allow&&!allow[y*w+x])||(strict&&bb<.08&&!strict[y*w+x]))continue;const i=(y*w+x)*4;
+    for(const p of pal){if(Math.abs(d[i]-p[0])+Math.abs(d[i+1]-p[1])+Math.abs(d[i+2]-p[2])<45){match[y*w+x]=1;break}}}
+  // keep only the part connected to the chest patch
+  const comp=new Uint8Array(w*h),st=[];
+  for(let y=cy-r;y<=cy+r;y++)for(let x=cx-r;x<=cx+r;x++){const k=y*w+x;if(x>=0&&y>=0&&x<w&&y<h&&match[k]&&!comp[k]){comp[k]=1;st.push(k)}}
+  while(st.length){const k=st.pop(),x=k%w,y=k/w|0;
+    for(const[nx,ny]of[[x+1,y],[x-1,y],[x,y+1],[x,y-1],[x+2,y],[x-2,y],[x,y+2],[x,y-2]]){if(nx<0||ny<0||nx>=w||ny>=h)continue;const j=ny*w+nx;if(match[j]&&!comp[j]){comp[j]=1;st.push(j)}}}
+  // close the gaps left by hands, hanger and print
+  const R=Math.max(2,Math.round(sw*.1/q));
+  const closed=pass(pass(comp,true,R),false,R);
+  let top=-1,bot=0,cnt=0,mx=0;const rows=new Uint16Array(h);
+  for(let y=0;y<h;y++){let row=0;for(let x=0;x<w;x++){if(comp[y*w+x])closed[y*w+x]=1;if(closed[y*w+x])row++}rows[y]=row;if(row>mx)mx=row;cnt+=row}
+  for(let y=0;y<h;y++)if(rows[y]>=Math.max(3,mx*.25)){if(top<0)top=y;bot=y}
+  if(top<0||cnt<(sw/q)*(sw/q)*.4)return false;
+  // fill the gaps with the nearest cloth colour in the same row
+  const fill=sx.createImageData(w,h),fd=fill.data,cm=sx.createImageData(w,h),md=cm.data;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){const k=y*w+x;if(!closed[k])continue;let s=-1;
+    if(comp[k]){s=k;md[k*4+3]=255}else for(let t=1;t<w;t++){if(x-t>=0&&comp[k-t]){s=k-t;break}if(x+t<w&&comp[k+t]){s=k+t;break}if(x-t<0&&x+t>=w)break}
+    const o=k*4;if(s>=0){fd[o]=d[s*4];fd[o+1]=d[s*4+1];fd[o+2]=d[s*4+2]}else{fd[o]=pal[0][0];fd[o+1]=pal[0][1];fd[o+2]=pal[0][2]}fd[o+3]=255}
+  const fc=mk(w,h),mc=mk(w,h);fc.getContext('2d').putImageData(fill,0,0);mc.getContext('2d').putImageData(cm,0,0);
+  const out=mk(W,H),og=out.getContext('2d');og.imageSmoothingQuality='high';og.drawImage(fc,0,0,W,H);
+  const sharp=mk(W,H),hg=sharp.getContext('2d');hg.imageSmoothingQuality='high';hg.drawImage(mc,0,0,W,H);hg.globalCompositeOperation='source-in';hg.drawImage(cap,0,0);
+  og.drawImage(sharp,0,0);
+  let sxm=0,sn=0;const lim=top+Math.max(2,(bot-top)*.25);for(let y=top;y<=lim;y++)for(let x=0;x<w;x++)if(closed[y*w+x]){sxm+=x;sn++}
+  piece={canvas:out,ax:sxm/sn*q,ay:top*q,sw0:sw,ang0:Math.atan2(u.y,u.x)};return true;
+}
+function dress(L){
+  const W=video.videoWidth,H=video.videoHeight;
+  [cap,...looks].forEach(c=>{if(c.width!==W){c.width=W;c.height=H}});
+  capx.setTransform(-1,0,0,1,W,0);capx.drawImage(video,0,0,W,H);capx.setTransform(1,0,0,1,0,0);
+  const out=looks[0].getContext('2d');
+  if(worn){out.drawImage(worn,0,0,W,H);return}
+  out.drawImage(cap,0,0);
+  if(!piece||!L)return;
+  const F=frame(L.map(p=>({x:1-p.x,y:p.y,visibility:p.visibility})),W,H),t=F.P(0,-.1),k=F.sw/piece.sw0;
+  out.save();out.translate(t.x,t.y);out.rotate(Math.atan2(F.u.y,F.u.x)-piece.ang0);out.scale(k,k);out.drawImage(piece.canvas,-piece.ax,-piece.ay);out.restore();
+}
+function capture(L){const ok=sampleCloth(L);worn=null;
+  if(SERVER&&ok)cap.toBlob(async b=>{try{const r=await fetch(SERVER,{method:'POST',headers:{'Content-Type':'image/jpeg'},body:b});if(r.ok)worn=await createImageBitmap(await r.blob())}catch(e){}},'image/jpeg',.85);$('idle').style.opacity=0;looks[0].classList.add('on');shownAt=performance.now();return ok}
+window.__capNow=()=>lastL&&capture(lastL);
+addEventListener('keydown',e=>{if(e.code==='Space'&&lastL){e.preventDefault();capColor=patchColor(lastL);capTime=performance.now();capture(lastL)}});
+
+// ---------- main loop ----------
+let lastT=-1,frames=0,fpsT=performance.now();
+function loop(){
+  const now=performance.now();
+  try{
+  if(video.readyState>=2){
+    const W=video.videoWidth,H=video.videoHeight;
+    if(live.width!==W){live.width=W;live.height=H}
+    lctx.setTransform(-1,0,0,1,W,0);lctx.drawImage(video,0,0,W,H);lctx.setTransform(1,0,0,1,0,0);
+    if(lm&&video.currentTime!==lastT){lastT=video.currentTime;
+      const r=lm.detectForVideo(video,now),L=r.landmarks&&r.landmarks[0];
+      if(L){lastSeen=now;lastL=L;
+        lctx.fillStyle='#f2b705';[11,12,13,14,15,16,23,24].forEach(i=>{if((L[i].visibility??1)>.4){lctx.beginPath();lctx.arc((1-L[i].x)*W,L[i].y*H,Math.max(4,W/160),0,7);lctx.fill()}});
+        const j=judge(L,now);
+        if(j.state==='still'&&armed){armed=false;anchor=j.mid;capColor=patchColor(L);capTime=now;hint(capture(L)?'Got your piece. Put it down and look':'Could not read the piece, hold it flat',true)}
+        else if(j.state==='still')hint('Looking good',true);
+        else if(j.state==='holding')hint('Hold still a moment to pick up the piece');
+        else if(j.state==='person')hint(piece?'Hold up another piece any time':'Hold a piece against you');
+        else hint('Step in front of the mirror');
+        if(shownAt)dress(L);
+      }else{hint('Step in front of the mirror');hist=[]}
+    }
+    if(now-lastSeen>4000&&shownAt){looks.forEach(c=>c.classList.remove('on'));$('idle').style.opacity=1;shownAt=0;armed=true;piece=null;worn=null}
+  }
+  }catch(e){hint('Problem: '+(e&&e.message||e));console.error(e)}
+  requestAnimationFrame(loop);
+}
+
+// ---------- start ----------
+(async()=>{
+  try{const st=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:720},height:{ideal:1280},aspectRatio:{ideal:.5625},facingMode:'user'},audio:false});
+    video.srcObject=st;await video.play()}
+  catch(e){hint('Camera blocked');$('idleText').textContent='Allow the camera in the browser bar, then reload this page.';return}
+  hint('Getting ready…');requestAnimationFrame(loop);
+  try{
+    const V='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const lib=await import(V+'/vision_bundle.mjs');
+    const fs=await lib.FilesetResolver.forVisionTasks(V+'/wasm');
+    const opts=d=>({baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',delegate:d},runningMode:'VIDEO',numPoses:1});
+    try{lm=await lib.PoseLandmarker.createFromOptions(fs,opts('GPU'))}catch(e){lm=await lib.PoseLandmarker.createFromOptions(fs,opts('CPU'))}
+    hint('Hold a piece against you');
+    try{lm2=await lib.PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',delegate:'CPU'},runningMode:'IMAGE',numPoses:1,outputSegmentationMasks:true})}catch(e){lm2=null}
+  }catch(e){hint('Could not load the body tracker. Check the internet and reload.')}
+})();
+}
+</script>
+</body>
+</html>
